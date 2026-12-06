@@ -3,9 +3,15 @@
 This record predates publication. See the [final review](publication-review.md)
 and [maintenance PR](https://github.com/xinyugao233/diffusion-models-from-scratch/pull/1) for subsequent publication and hosted checks.
 
-Local implementation is complete; publication, hosted CI and cluster durability
-are separate unverified actions. This is maintenance evidence, not a new GPU
-experiment. No historical numerical result or completed try was replaced.
+This is a historical local review, not a new GPU experiment. Publication and
+hosted CI were pending at the time; see the dated correction below. No historical
+numerical result or completed try was replaced. Cluster durability was not tested.
+
+**Correction, 2026-12-06:** the install log below includes both this repository
+and `spectral-diffusion-playground`, so it does not establish standalone
+installation. The separate [CPU Actions run 41569918757](https://github.com/xinyugao233/diffusion-models-from-scratch/actions/runs/41569918757)
+passed installation, tests, lint, formatting, and the public demo on merge commit
+`9f3c06d143325400e80f7eb8015bc15ca9380788`. The original local log is preserved.
 
 ## Baseline
 
@@ -42,9 +48,10 @@ matched the starting commit below at handoff; no newer public work was replaced.
 ## Final review environment and commands
 
 macOS 26.6.2 arm64; Python 3.13.2; Torch 2.15.0, torchvision 0.29.2,
-NumPy 2.5.4. A **fresh isolated environment** installed only declared package
-extras/dependencies with the review constraints. `pip check` reported no broken
-requirements. [Install log](fresh-install.log).
+NumPy 2.5.4. A fresh environment installed this package alongside another local
+project, with the review constraints. `pip check` reported no broken requirements;
+that check does not establish isolation from the other project.
+[Original combined install log](fresh-install.log).
 
 ```bash
 python -m pip install -c constraints-review.txt -e '.[dev,report]'

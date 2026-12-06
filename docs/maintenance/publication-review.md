@@ -1,7 +1,10 @@
 # Publication review — 2026-11-02
 
-This pass independently verified the existing maintenance work in a fresh
-Python 3.13 environment using the declared dependencies and review constraints.
+This pass reviewed the maintenance work in a fresh Python 3.13 environment.
+The [retained install log](fresh-install.log) also includes another local project;
+it is not standalone-installation evidence. A separate
+[standalone CPU Actions run](https://github.com/xinyugao233/diffusion-models-from-scratch/actions/runs/41569918757)
+passed on merge commit `9f3c06d143325400e80f7eb8015bc15ca9380788`.
 No scientific implementation, frozen configuration, historical result or
 original manifest changed in this pass. Original local commits and full audit
 logs are preserved outside the publication history. Public log copies redact
@@ -21,10 +24,10 @@ number, navigation and the existing EMA sample grid. Historical figures and
 scientific measurements were preserved.
 
 Publication: the `codex/public-maintenance` branch was pushed without force
-and [PR #1](https://github.com/xinyugao233/diffusion-models-from-scratch/pull/1) opened against `main`. It has not been merged.
-Hosted CPU check status and logs are available in the
-[PR checks](https://github.com/xinyugao233/diffusion-models-from-scratch/pull/1/checks); consult the run for the exact head commit.
-A local pass is not a hosted pass.
+and [PR #1](https://github.com/xinyugao233/diffusion-models-from-scratch/pull/1) opened against `main`.
+Update checked on 2026-12-06: the PR was merged as `9f3c06d` on 2026-11-02
+(America/Chicago). The standalone run linked above is the hosted result for
+that merge, separate from the local checks described here.
 
 Artifact publication remains unapproved. Inventory hashes describe verified
 local files, not public downloads. Repository names, existing license text,

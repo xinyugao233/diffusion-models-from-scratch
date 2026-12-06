@@ -1,177 +1,91 @@
-# Understanding EMA and Reproducible Training Checkpoints
+# EMA and training checkpoints
 
-## What EMA is
+## EMA update
 
-An exponential moving average keeps a smoothed copy of each training
-parameter. After optimizer update `s`, this project applies
+After optimizer update `s`, the exponential moving average is
 
 ```math
 \theta_{ema,s}=\gamma\theta_{ema,s-1}+(1-\gamma)\theta_s.
 ```
 
-The initial EMA state is an exact detached clone of the model. A decay near one
-changes slowly; a smaller decay follows the training model more closely.
+EMA starts as a detached copy of the model. A decay near one changes slowly;
+a smaller decay follows recent parameters more closely. EMA can smooth noisy
+updates for evaluation, but does not guarantee better images.
 
-## Why EMA is not optimized directly
+Only the raw model receives gradients and AdamW updates. EMA has no optimizer
+or gradients and updates after `optimizer.step()`. This ordering includes the
+new parameters in the average. Buffers are copied exactly after each update,
+including integer counters; they are not averaged. Names, shapes, dtypes, and
+devices must agree when EMA is updated or restored.
 
-The loss and backward pass produce gradients for the training model. AdamW
-uses those gradients and its momentum statistics to update that model. EMA is a
-deterministic summary of the resulting parameter trajectory, not another loss-
-optimized network. Passing EMA tensors to the optimizer would mix two different
-update rules and destroy the intended smoothing.
+## What a training checkpoint stores
 
-EMA tensors are therefore detached, have `requires_grad=False`, and update only
-after `optimizer.step()`.
+| State | Why it matters |
+|---|---|
+| Model parameters and buffers | Define the current denoiser |
+| AdamW state | First/second moments, step counters, and parameter-group settings determine the next update |
+| EMA parameters, buffers, decay, update count | Preserve the model used for evaluation |
+| Global step and configuration | Restore data ordering, logging, and checkpoint cadence |
+| Random state | Restore future timesteps, noise, and other random draws |
+| Metadata | Identify the source and configuration used by the run |
 
-## Why EMA helps diffusion evaluation
+A PyTorch `state_dict` holds named tensors and simple metadata. The code rebuilds
+the expected objects and loads their state dictionaries rather than unpickling
+whole model objects. Model weights alone cannot restore an optimization trajectory.
 
-Stochastic gradient updates make individual training parameters fluctuate.
-EMA suppresses short-term oscillations and often gives a more stable denoiser
-for evaluation and sampling. It does not guarantee better samples, and this
-milestone does not sample; it only prepares the state that a future sampler can
-use through `ema.copy_to(model)` or `ema.model_state_dict()`.
+The checkpoint always records Python and torch CPU RNG state, with optional
+named `torch.Generator` streams, explicitly used CUDA devices, and NumPy RNG.
+The CPU resume experiment used Python and torch randomness, without CUDA or
+NumPy randomness.
 
-## Parameter and buffer policy
+## Save and restore ordering
 
-Floating trainable parameters receive the EMA equation. Buffers are not
-optimizer parameters: examples include BatchNorm running statistics and integer
-counters. This implementation copies every named buffer exactly from the
-training model after each optimizer step. It does not average integer counters
-or silently ignore evaluation-relevant state.
-
-EMA update and restoration require exact parameter/buffer names, shapes,
-dtypes, and devices. This prevents a checkpoint from silently attaching state
-to a different architecture.
-
-## Why model weights alone cannot resume training
-
-The next update depends on more than weights:
-
-- AdamW's moving gradient and squared-gradient estimates;
-- the global step and any step-dependent future schedules;
-- EMA weights and update count;
-- random streams that choose timesteps, noise, augmentation, or sampling order;
-- the exact configuration and implementation identity.
-
-Loading only model weights starts a related but different optimization
-trajectory.
-
-## What optimizer state contains conceptually
-
-AdamW stores per-parameter first-moment estimates, second-moment estimates, and
-step counters, plus parameter-group hyperparameters. These statistics determine
-the scale and direction of the next adaptive update. `optimizer.state_dict()`
-serializes them without serializing the optimizer Python object itself.
-
-## Why RNG state matters
-
-DDPM training draws a timestep and Gaussian noise for every image. If a resumed
-run begins from a different torch RNG state, its very next input/target pair is
-different even when model and optimizer weights match. Object reconstruction
-also consumes random numbers during parameter initialization, so RNG must be
-restored after objects are rebuilt and checkpoint state is loaded.
-
-This checkpoint always records Python and torch CPU RNG state. It can record
-named `torch.Generator` states. It records CUDA RNG only for explicitly used
-CUDA devices and NumPy RNG only when NumPy randomness is explicitly enabled.
-Milestone 4 uses neither CUDA nor NumPy randomness.
-
-## Reproducible sampling versus reproducible training
-
-Reproducible sampling means the same trained model and sampling seed generate
-the same trajectory. Reproducible training means every future minibatch,
-gradient, optimizer update, EMA update, and state agrees after interruption.
-Training reproducibility requires substantially more state.
-
-## Inference export versus training checkpoint
-
-An inference export may contain only model or EMA weights plus enough
-architecture configuration to reconstruct the network. A resumable training
-checkpoint additionally contains optimizer, step, RNG, full training
-configuration, and provenance. This project uses a structured checkpoint for
-resume and exposes EMA model state separately for future inference.
-
-## What `state_dict` means
-
-A PyTorch `state_dict` is a mapping from stable names or optimizer identifiers
-to tensors and simple metadata. Saving state dictionaries instead of entire
-objects makes reconstruction explicit: code creates the expected class and
-then validates and loads its state. This is easier to inspect and less coupled
-to Python object pickling than serializing a whole model instance.
-
-## Checkpoint save/load sequence
-
-Save after a completed optimizer and EMA update:
+Save after a completed update:
 
 ```text
-loss.backward
-optimizer.step
+loss.backward()
+optimizer.step()
 ema.update(model)
 increment global step
-capture RNG
-save structured state dictionaries and metadata
+capture RNG and save state dictionaries
 ```
 
-Resume in this order:
+On resume, reconstruct the model, optimizer, and EMA, then load their state,
+step, and configuration. Restore RNG last: constructing a model consumes random
+numbers and would otherwise displace the restored stream.
 
-```text
-reconstruct model, optimizer, and EMA
-load model state
-load EMA state
-load optimizer state
-restore global step and configuration
-restore RNG after reconstruction
-continue with the next training step
-```
+The writer refuses existing paths and publishes through a temporary file.
+Loaders check schema and configuration compatibility; checks differ between
+training and offline recovery. Optimizer tensor validation is incomplete, so
+successful loading is not proof that every stored value is valid. See
+[recovery and persistence limits](../maintenance/recovery.md).
 
-The checkpoint writer refuses to overwrite an existing path, and the loader
-rejects missing keys, unsupported versions, incompatible tensors, and
-configuration mismatches.
+## What was demonstrated
 
-## Common resume bugs
+[EXP002/try02](../../Experiments/exp002-deterministic-checkpoint-resume/try02/results/resume_summary.json)
+compared a 100-update CPU run with 50 updates, checkpoint restoration in rebuilt
+objects, and 50 further updates. Model, EMA, AdamW, all losses, global step, and
+the next noise/timestep/Python draw and loss matched exactly. The control without
+RNG restoration produced a different next draw. The
+[first attempt](../../Experiments/exp002-deterministic-checkpoint-resume/try01/report.md)
+failed because its comparator rejected equivalent mapping container types;
+that record remains available.
 
-- Saving model weights but forgetting AdamW state.
-- Saving EMA weights but forgetting its update count or buffer state.
-- Updating EMA before rather than after the optimizer update.
-- Accidentally including EMA tensors in the optimizer.
-- Restoring RNG before reconstructing a randomly initialized model.
-- Restoring global RNG while forgetting a dedicated `torch.Generator`.
-- Capturing one CUDA device while training consumes another device's RNG.
-- Loading a checkpoint under a different schedule or architecture silently.
-- Averaging integer buffers as though they were floating parameters.
-- Saving entire Python model objects instead of explicit state dictionaries.
-- Overwriting the only good checkpoint with a partial write.
-- Comparing only final loss instead of every state and the next random draw.
-- Claiming cross-hardware reproducibility from a same-machine CPU test.
+[GPU continuation](../../Experiments/exp004-full-cifar-10-ddpm-training/try01/results/gate_b/segment_summary_000250_000500.json)
+restored step 250 and reached step 500 in a new process. Its repeated-sample
+check concerns inference from a fixed checkpoint. It does not establish equality
+with uninterrupted GPU training, which was not compared.
 
-## Interview questions and concise answers
+These results support exact CPU resume under the recorded conditions and
+successful GPU continuation. They do not establish cross-platform determinism.
 
-1. **What is EMA?** A recursively weighted average of past training-model
-   parameters, biased toward recent values.
-2. **Who updates EMA?** Explicit post-optimizer code; neither autograd nor the
-   optimizer updates it.
-3. **Why initialize EMA from the model?** It gives a defined state at step zero
-   without a startup bias toward zeros.
-4. **Why update after `optimizer.step()`?** The EMA for step `s` should include
-   the newly produced step-`s` model parameters.
-5. **Why can EMA improve diffusion samples?** It filters noisy parameter
-   oscillations and often provides a more stable denoiser for evaluation.
-6. **What is inside AdamW state?** Per-parameter moment estimates and counters,
-   plus parameter-group hyperparameters.
-7. **Why save the global step?** Future schedules, logging, checkpoint cadence,
-   and EMA policies may depend on it.
-8. **Why restore RNG after reconstruction?** Model construction consumes random
-   draws that must not displace the saved training stream.
-9. **Why compare the next noise draw?** Matching stored weights alone does not
-   prove that the next stochastic training example will match.
-10. **What makes a checkpoint structured?** It stores named state dictionaries,
-    scalars, configuration, RNG, and metadata rather than a whole Python object.
-11. **Should buffers be exponentially averaged?** Not automatically. This
-    implementation copies them exactly, which is defined for floating and
-    integer buffers.
-12. **Does exact CPU resume imply exact GPU resume?** No. Device kernels,
-    versions, and distributed execution can introduce different determinism
-    constraints.
-13. **What is the difference between a checkpoint and an EMA export?** A
-    checkpoint resumes optimization; an EMA export is sufficient only for
-    evaluation once architecture information is available.
+## Training versus inference
+
+Repeated sampling needs fixed weights, initial noise, and, for DDPM, reverse
+noise. Exact training continuation additionally needs optimizer, data order,
+step, and RNG state. The [inference bundle](../maintenance/inference.md) contains
+EMA weights and model/schedule metadata; it cannot resume training.
+
+For implementation details, read [EMA](../../src/diffusion_models/ema.py),
+[checkpointing](../../src/diffusion_models/checkpointing.py), and the
+[resume validation script](../../scripts/run_resume_validation.py).

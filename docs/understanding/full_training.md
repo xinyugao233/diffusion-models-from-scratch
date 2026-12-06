@@ -3,7 +3,7 @@
 ## One complete optimization step
 
 Training samples a real clean image batch `x_0`, one random timestep `t` per
-image, and one Gaussian epsilon tensor. The validated forward marginal creates
+image, and one Gaussian epsilon tensor. The closed-form forward marginal creates
 `x_t`, and the U-Net predicts the epsilon that produced it. Mean squared error
 is differentiated only through the trainable U-Net.
 
@@ -116,8 +116,10 @@ checkpoint state rather than convenient seed selection.
 - changing random seeds across checkpoint figures;
 - architecture or schedule capacity limitations.
 
-Milestones 1–5 eliminate several implementation causes, but not insufficient
-training or baseline limitations.
+Unit tests check several of these code paths; they do not establish image quality.
+The trainer's `passed` flag checks execution and state, not the configured
+early/late loss-ratio criterion. The recorded full run's loss ratio was checked
+separately in its [metrics summary](../../Experiments/exp004-full-cifar-10-ddpm-training/try01/results/full/metrics_summary.json).
 
 ## Interview questions and concise answers
 
