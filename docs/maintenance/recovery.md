@@ -1,46 +1,47 @@
-# Interrupted-run recovery
+# Checkpoints and interrupted-run recovery
 
-This maintenance changes persistence and explicit recovery only. Training loss,
-noise, dataset, seeds, architecture, schedule, and budgets are unchanged.
-Original logs/checkpoints are never truncated or edited. A training restart
-still requires its own exact job/source/budget authorization.
+Checkpoints save model parameters, AdamW state, EMA, training step,
+configuration, and random state. Restoring this state lets training continue;
+exact equality with an uninterrupted run is a separate property to test.
 
-For a trusted full-training checkpoint at step k, the offline CPU utility
-checks configuration equality, config-file checksum in metadata, checkpoint
-schema and tensors, and model/EMA/optimizer restoration. It requires complete,
-contiguous finite-loss records 1..k. Later records and malformed trailing bytes
-are retained separately as `interrupted_tail.bin`; they are not resumed.
-The manifest records original source paths/hashes, metadata, configuration,
-step, prefix hash, tail hash/size and whether the tail was malformed.
+[EXP002/try02](../../Experiments/exp002-deterministic-checkpoint-resume/try02/results/resume_summary.json)
+compared 100 uninterrupted CPU updates against 50 updates, reconstruction from a
+checkpoint, and 50 more updates. Model, optimizer, EMA, losses, step, and the
+next random draws matched exactly. The
+[GPU record](../../Experiments/exp004-full-cifar-10-ddpm-training/try01/results/gate_b/segment_summary_000250_000500.json)
+shows continuation from step 250 to 500, without an uninterrupted GPU baseline.
+
+## Recover an interrupted log
+
+For a trusted checkpoint at step `k`, the CPU utility checks configuration and
+metadata, model/EMA tensors, and state restoration. It copies contiguous,
+finite-loss records `1..k` into a new directory. Later or malformed trailing
+bytes are retained as `interrupted_tail.bin`; the original files are unchanged.
+The recovery manifest records source, checkpoint, prefix, and tail hashes.
 
 ```bash
 python scripts/recover_training_run.py --checkpoint /path/to/checkpoint_step_005000.pt --log /path/to/metrics.jsonl --config configs/full_cifar10_training.json --stage full --output-dir /path/to/new-continuation/full
 ```
 
-The destination must be new or empty. Existing nonempty destinations, missing
-prefix records, corrupt checkpoints and incompatible configurations are refused.
-The strict production logger resumes only at the recovered checkpoint boundary.
-The checkpoint itself is copied byte-for-byte to `checkpoints/`.
-For step zero, no empty metrics file is created, so the strict logger can start
-at zero. The original log must still exist and its entire tail is preserved.
+The destination must be new or empty. The checkpoint is copied to `checkpoints/`.
+For step zero, no empty metrics file is created. Set `PERSISTENT_ROOT` to the
+parent of the recovered stage directory when using the
+[Slurm launcher](../../cluster/README.md).
 
-The maintained launcher now requires `PERSISTENT_ROOT` explicitly. Point it at
-a new run root or the parent of a recovered stage directory. It passes
-`--durable-dir "${DURABLE_ROOT:-$persistent_stage/durable}"` to training.
-Each checkpoint boundary stages a validated checkpoint and a separately
-immutable log prefix, without relying on the EXIT trap. If the later log copy
-fails, a complete checkpoint may exist without its log prefix; recover only
-when the matching original log is also available.
+## Persistence and limits
 
-Local persistence uses a sibling `.partial` file, flush/fsync, validation, then
-atomic exclusive hard-link publication and directory fsync. Unsupported
-filesystems fail rather than falling back to non-atomic overwriting. Partial
-files are not named as completed snapshots. Existing snapshots are refused.
-This retains the no-overwrite guarantee even if another writer wins the race.
+Each scheduled checkpoint boundary stages a checkpoint and matching log prefix.
+Writes use a sibling temporary file, flush/fsync, and an exclusive hard link;
+existing destinations are refused. If log staging fails after checkpoint staging,
+recovery still needs the matching original log. Unsupported filesystems fail.
 
-Tests simulate a write failure and verify complete-file staging, then compare
-uninterrupted and recovered toy continuations: parameters, EMA, optimizer,
-loss sequence and the next RNG draw are exactly equal. Original hashes remain
-unchanged. These establish **local state restoration and logical recovery**.
-Node loss, SIGKILL, network-filesystem fsync semantics, quotas, and cluster
-staging behavior have **not** been tested. No Slurm job was submitted.
+The checks detect schema, configuration, and model/EMA tensor problems, but do
+not comprehensively validate optimizer tensor shapes or finite values. They do
+not guarantee detection of every corrupted checkpoint. The direct training
+loader also has different checks from the offline recovery utility.
+
+[CPU tests](../../tests/test_recovery_inference.py) cover interrupted writes,
+log recovery, and exact toy continuations. Node loss, SIGKILL, and network
+filesystem durability have not been tested. See the
+[EMA and checkpoint explanation](../understanding/ema_and_checkpoints.md) for
+state ordering and the differences between training and inference checkpoints.

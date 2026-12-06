@@ -35,8 +35,9 @@ x_s = sqrt(alpha_bar_s) x0_hat
 For the last transition, define `alpha_bar_-1 = 1`; then the output is exactly
 the clipped clean-image estimate. The general DDIM update includes a variance
 term controlled by `eta`. Here `eta=0`, so that variance and the added Gaussian
-noise are both zero. Given initial `x_T` and a deterministic evaluation-mode denoiser, the whole
-trajectory is deterministic within the stated software/hardware environment.
+noise are both zero. Given initial `x_T` and a deterministic evaluation-mode
+denoiser, the trajectory is deterministic within the stated software/hardware
+environment.
 
 ## Timestep selection and compute
 
@@ -46,10 +47,12 @@ trajectory with `S` selected indices calls the denoiser exactly `S` times.
 This makes denoiser evaluations an explicit compute measure: 100, 50, and 25
 DDIM steps use 10%, 5%, and 2.5% as many evaluations as DDPM-1000.
 
-Wall-clock speedup need not exactly equal the evaluation-count ratio because
-checkpoint loading, Python overhead, synchronization, and GPU utilization have
-different costs. The Milestone 7 experiment therefore records synchronized
-end-to-end trajectory times separately from model-call counts.
+Wall-clock speedup need not equal the evaluation-count ratio because Python
+overhead, synchronization, and GPU utilization also affect runtime. The
+[benchmark](../scripts/run_ddim_comparison.py) times complete sampling trajectories
+with CUDA synchronization before and after each repeat. Checkpoint loading and
+image/file output are outside the timed region. Fewer calls reduce sampling
+cost; the benchmark does not measure faster individual U-Net evaluations.
 
 ## What the comparison can establish
 
@@ -63,7 +66,7 @@ require a larger preregistered evaluation.
 Jiaming Song, Chenlin Meng, and Stefano Ermon, *Denoising Diffusion Implicit
 Models*, arXiv:2010.02502 (2020).
 
-## Captured state indices and dtype contract (maintenance correction)
+## Captured state indices and supported dtypes
 
 `SamplingResult.trajectory` uses mathematical **state** indices for DDPM and
 DDIM: initial noise is T; a destination at code index s is state s+1;
